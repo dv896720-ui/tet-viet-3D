@@ -1,32 +1,53 @@
-name: Build Debug APK
+﻿name: Auto Beta Release APK
+
 on:
   push:
-    branches: [ main, master ]
-  workflow_dispatch:
+    branches: [main]
+
+permissions:
+  contents: write
 
 jobs:
-  build:
+  build-and-release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build APK
+        run: ./gradlew assembleDebug
+
+      - name: Compute next beta tag (v0.0.2, v0.0.3...)
+        id: next_tag
+        shell: bash
+        run: |
+          LAST_NUM=$(git tag -l 'v0.0.*' | sed -E 's/^v0\.0\.([0-9]+)$/\1/' | sort -n | tail -n 1)
+          if [ -z "$LAST_NUM" ] || [ "$LAST_NUM" -lt 1 ]; then
+            NEXT_NUM=2
+          else
+            NEXT_NUM=$((LAST_NUM + 1))
+          fi
+          TAG="v0.0.${NEXT_NUM}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Next tag: ${TAG}"
+
+      - name: Create Pre-release and upload APK
+        uses: softprops/action-gh-release@v2
         with:
-          gradle-version: 8.10.2
-
-      - name: Build Debug APK
-        run: gradle assembleDebug
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: TetViet3D-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          tag_name: ${{ steps.next_tag.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Beta ${{ steps.next_tag.outputs.tag }}
+          prerelease: true
+          generate_release_notes: true
+          files: app/build/outputs/apk/debug/*.apk
